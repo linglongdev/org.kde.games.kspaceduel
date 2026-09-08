@@ -1,0 +1,104 @@
+version: "1"
+
+package:
+  id: org.kde.games.kspaceduel
+  name: kspaceduel
+  version: 21.8.0.1
+  kind: app
+  description: |
+    KSpaceDuel is a space battle game for one or two players,
+    where two ships fly around a star in a struggle to be
+    the only survivor. (SpaceWar! arcade game)
+
+base: org.deepin.base/23.1.0
+runtime: org.deepin.runtime.dtk/23.1.0
+
+command:
+  - /opt/apps/org.kde.games.kspaceduel/files/bin/kspaceduel
+
+buildext:
+  apt:
+    build_depends:
+      - build-essential
+      - cmake
+      - g++
+      - make
+      - extra-cmake-modules
+      - qtbase5-dev
+      - libqt5svg5-dev
+      - libkf5config-dev
+      - libkf5configwidgets-dev
+      - libkf5coreaddons-dev
+      - libkf5crash-dev
+      - libkf5dbusaddons-dev
+      - libkf5doctools-dev
+      - libkf5guiaddons-dev
+      - libkf5i18n-dev
+      - libkf5kdegames-dev
+      - libkf5completion-dev
+      - libkf5widgetsaddons-dev
+      - libkf5xmlgui-dev
+    depends:
+      - libkf5configcore5
+      - libkf5configgui5
+      - libkf5configwidgets5
+      - libkf5coreaddons5
+      - libkf5crash5
+      - libkf5dbusaddons5
+      - libkf5completion5
+      - libkf5guiaddons5
+      - libkf5i18n5
+      - libkf5kdegames7
+      - libkf5widgetsaddons5
+      - libkf5xmlgui5
+      - libqt5svg5
+      - kdegames-card-data-kf5
+
+sources:
+  - kind: git
+    url: https://invent.kde.org/games/kspaceduel.git
+    commit: 6e7c5d37fc70d34fb18e19e7b19cb3d82cb57450
+
+
+build: |
+  set -e
+
+  # apt-provided cmake crashes in this container (libuv uv_spawn assertion);
+  # use the official statically-linked Kitware binary instead
+  if [ ! -x /opt/cmake/bin/cmake ]; then
+    mkdir -p /opt/cmake
+    cd /opt/cmake
+    curl -sL -o cmake.tar.gz \
+        https://github.com/Kitware/CMake/releases/download/v3.29.3/cmake-3.29.3-linux-x86_64.tar.gz
+    tar xzf cmake.tar.gz --strip-components=1
+  fi
+  export PATH=/opt/cmake/bin:$PATH
+  cmake --version
+
+  cd /project/linglong/sources/kspaceduel.git
+  cmake -B build \
+    -DCMAKE_INSTALL_PREFIX=${PREFIX} \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DKDE_INSTALL_BINDIR=bin \
+    -DCMAKE_INSTALL_SYSCONFDIR=/etc \
+    -DCMAKE_INSTALL_LOCALSTATEDIR=/var \
+    -DBUILD_TESTING=OFF
+  cmake --build build -j${JOBS}
+  cmake --install build
+
+  # Rename desktop/appdata to match the linyaps app id
+  mv "${PREFIX}/share/applications/org.kde.kspaceduel.desktop" "${PREFIX}/share/applications/org.kde.games.kspaceduel.desktop" || true
+  mv "${PREFIX}/share/metainfo/org.kde.kspaceduel.appdata.xml" "${PREFIX}/share/metainfo/org.kde.games.kspaceduel.appdata.xml" || true
+  sed -i 's|<id>org.kde.kspaceduel.desktop</id>|<id>org.kde.games.kspaceduel.desktop</id>|' "${PREFIX}/share/metainfo/org.kde.games.kspaceduel.appdata.xml" || true
+
+  # Launcher wrapper forcing software GL for headless/CI environments
+  mv "${PREFIX}/bin/kspaceduel" "${PREFIX}/bin/kspaceduel.bin"
+  cat > "${PREFIX}/bin/kspaceduel" <<'LAUNCHER'
+  #!/bin/sh
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export GALLIUM_DRIVER=llvmpipe
+  export QT_X11_NO_MITSHM=1
+  exec /opt/apps/org.kde.games.kspaceduel/files/bin/kspaceduel.bin "$@"
+  LAUNCHER
+  chmod +x "${PREFIX}/bin/kspaceduel"
